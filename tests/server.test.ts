@@ -170,6 +170,59 @@ describe("wrapHandler — IntigritiApiError", () => {
     expect(text).not.toContain(" — ");
   });
 
+  it("surfaces the API error code and extraParameters messages", async () => {
+    const client = makeClient({
+      request: vi.fn().mockRejectedValue(
+        new IntigritiApiError({
+          status: 400,
+          body: {
+            title: "Bad request.",
+            status: 400,
+            code: "UNVALI001",
+            extraParameters: {
+              closeReason: ["Close Reason must be empty when Status Trigger is not 1."],
+            },
+            secret: "redacted-token",
+          },
+          url: "https://api.example.com/v2.1/submissions/P-X1/state",
+          method: "PUT",
+        })
+      ),
+    });
+
+    const toolDef = ALL_TOOLS.find((t) => t.name === "intigriti_submissions_get")!;
+    const cb = wrapHandler(toolDef, client);
+    const result = await cb({ submissionCode: "P-X1" });
+
+    const text: string = (result as any).content[0].text;
+    expect(text).toContain("Intigriti API error 400 on PUT");
+    expect(text).toContain("UNVALI001");
+    expect(text).toContain("closeReason: Close Reason must be empty when Status Trigger is not 1.");
+    expect(text).not.toContain("redacted-token");
+  });
+
+  it("keeps the 403 hint and adds the code plus the incomplete-submission-code hint", async () => {
+    const client = makeClient({
+      request: vi.fn().mockRejectedValue(
+        new IntigritiApiError({
+          status: 403,
+          body: { title: "Forbidden", status: 403, code: "FORBID001" },
+          url: "https://api.example.com/v2.1/submissions/0ZJN6RIG",
+          method: "GET",
+        })
+      ),
+    });
+
+    const toolDef = ALL_TOOLS.find((t) => t.name === "intigriti_submissions_get")!;
+    const cb = wrapHandler(toolDef, client);
+    const result = await cb({ submissionCode: "0ZJN6RIG" });
+
+    const text: string = (result as any).content[0].text;
+    expect(text).toContain("FORBID001");
+    expect(text).toMatch(/Triage/);
+    expect(text).toMatch(/program prefix/);
+  });
+
   it("omits structured-object body secrets", async () => {
     const client = makeClient({
       request: vi.fn().mockRejectedValue(

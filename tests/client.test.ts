@@ -304,6 +304,53 @@ describe("Response handling", () => {
     ).rejects.toThrow(IntigritiApiError);
   });
 
+  it("parses application/problem+json error bodies and puts code/extraParameters in the message", async () => {
+    const { fetchImpl } = makeFetch([{
+      status: 400,
+      contentType: "application/problem+json; charset=utf-8",
+      body: {
+        title: "Bad request.",
+        status: 400,
+        code: "UNVALI001",
+        extraParameters: { closeReason: ["Close Reason must be empty when Status Trigger is not 1."] },
+      },
+    }]);
+    const client = createClient(makeOpts({ fetchImpl: fetchImpl as typeof fetch }));
+
+    let caught: IntigritiApiError | undefined;
+    try {
+      await client.request({ method: "PUT", path: "/v2.1/submissions/P-1/state", body: {} });
+    } catch (e) {
+      caught = e as IntigritiApiError;
+    }
+
+    expect(caught).toBeInstanceOf(IntigritiApiError);
+    expect(caught?.body).toMatchObject({ code: "UNVALI001" });
+    expect(caught?.message).toContain("code UNVALI001");
+    expect(caught?.message).toContain("closeReason: Close Reason must be empty");
+  });
+
+  it("surfaces IntigritiApiError (not SyntaxError) when an error body is malformed JSON", async () => {
+    const fetchImpl = async (): Promise<Response> => ({
+      ok: false,
+      status: 400,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => '{"code": "UNVA',
+    } as unknown as Response);
+    const client = createClient(makeOpts({ fetchImpl: fetchImpl as typeof fetch }));
+
+    let caught: unknown;
+    try {
+      await client.request({ method: "GET", path: "/v2.1/items" });
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught).toBeInstanceOf(IntigritiApiError);
+    expect((caught as IntigritiApiError).status).toBe(400);
+    expect((caught as IntigritiApiError).body).toBe('{"code": "UNVA');
+  });
+
   it("IntigritiApiError includes status, method, url, and body", async () => {
     const { fetchImpl } = makeFetch([{ status: 422, body: "Validation error" }]);
     const client = createClient(makeOpts({

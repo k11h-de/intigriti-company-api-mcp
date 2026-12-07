@@ -107,8 +107,19 @@ async function readResponseBody(
   const text = await resp.text();
   if (!text) return null;
 
-  if (ct.includes("application/json")) {
-    return JSON.parse(text) as unknown;
+  // Matches application/json and structured-syntax variants such as
+  // application/problem+json (RFC 7807 error bodies).
+  if (/[/+]json\b/i.test(ct)) {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      // Malformed JSON: on an error response we still want the status to
+      // surface as IntigritiApiError instead of a bare SyntaxError.
+      if (!resp.ok) return text;
+      throw new Error(
+        `Intigriti API returned malformed JSON (status ${resp.status}, content-type ${ct})`
+      );
+    }
   }
   return text;
 }

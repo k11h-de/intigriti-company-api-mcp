@@ -8,7 +8,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { loadConfig } from "./config.js";
 import { resolveTokenSource } from "./auth/resolver.js";
 import { createClient, type IntigritiClient } from "./client.js";
-import { IntigritiApiError } from "./errors.js";
+import { IntigritiApiError, describeApiErrorBody } from "./errors.js";
 import type { AnyToolDef } from "./tools/types.js";
 
 import { submissionsTools } from "./tools/submissions.js";
@@ -65,7 +65,7 @@ function hintForStatus(status: number): string | undefined {
     case 401:
       return "authentication failed; the token may be expired or invalid — re-run intigriti-mcp-login";
     case 403:
-      return "forbidden — may be insufficient permissions or a submission-state restriction (e.g. assign/possible-groups are blocked while a submission is in Triage; validate it first via update_state with statusTrigger=2)";
+      return "forbidden — may be insufficient permissions or a submission-state restriction (e.g. assign/possible-groups are blocked while a submission is in Triage; validate it first via update_state with statusTrigger=2). If list calls succeed but a single-submission call returns 403, the submission code is likely incomplete: codes always include the program prefix (e.g. PROGRAM-0ZJN6RIG, not 0ZJN6RIG) — take the full code from a list/search result";
     case 429:
       return "rate limited by the API; the client retries once automatically — try again shortly";
     default:
@@ -92,8 +92,13 @@ export function wrapHandler(toolDef: AnyToolDef, client: IntigritiClient) {
     } catch (err) {
       let text: string;
       if (err instanceof IntigritiApiError) {
-        // Intentionally omit err.body — it may contain secrets.
+        // Never dump err.body — it may contain secrets. Only the whitelisted
+        // `code` and `extraParameters` messages are surfaced.
         text = `Intigriti API error ${err.status} on ${err.method} ${err.url}`;
+        const details = describeApiErrorBody(err.body);
+        if (details) {
+          text += ` [${details}]`;
+        }
         const hint = hintForStatus(err.status);
         if (hint) {
           text += ` — ${hint}`;
